@@ -1,317 +1,290 @@
 #!/bin/sh
-# =====================================================
-# Online Upgrade Script for ImmortalWrt/OpenWrt
-# Part of luci-app-online-upgrade
-# =====================================================
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Online firmware upgrade from GitHub Releases (hardened).
 #
 # Usage:
-#   online-upgrade.sh check              Check for firmware updates
-#   online-upgrade.sh upgrade            Backup + download + sysupgrade
-#   online-upgrade.sh background         Run upgrade in background (for LuCI)
-#   online-upgrade.sh backup             Only backup
-#   online-upgrade.sh reset              Reset update check record
+#   online-upgrade.sh check          Look for newer firmware for this router
+#   online-upgrade.sh start [force]  Start the upgrade in the background
+#   online-upgrade.sh status         Print the current upgrade state
+#   online-upgrade.sh log            Print the log of the last upgrade
+#   online-upgrade.sh upgrade [force] Run the upgrade in the foreground
+#
+# Safety rules:
+#   - Release metadata always comes straight from api.github.com over HTTPS.
+#   - Only this router's sysupgrade image is accepted, and only one match.
+#   - The download must match the SHA-256 digest GitHub reports for it.
+#   - The image must pass "sysupgrade -T" before anything is flashed.
+#   - Older or identical builds are refused unless "force" is given.
 
-CONFIG_FILE="/etc/config/online-upgrade"
+STATE_DIR=/tmp/online-upgrade
+LOG="$STATE_DIR/log"
+STATUS="$STATE_DIR/status"
+LOCK="$STATE_DIR/lock"
+JSON="$STATE_DIR/release.json"
+FW="$STATE_DIR/firmware.bin"
+API="https://api.github.com"
+DATE_RE='[0-9]{2}\.[0-9]{2}\.[0-9]{2}-[0-9]{2}\.[0-9]{2}\.[0-9]{2}'
+SYSTEM_JS=/www/luci-static/resources/view/status/include/10_system.js
 
-# Read UCI config
-get_uci() { uci -q get "online-upgrade.settings.$1" 2>/dev/null; }
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+
+get_uci() { uci -q get "online-upgrade.settings.$1"; }
+
 REPO="$(get_uci repo)"
 TAG="$(get_uci tag)"
+PATTERN="$(get_uci firmware_pattern)"
 PROXY="$(get_uci proxy)"
-FW_PATTERN="$(get_uci firmware_pattern)"
-KEEP_CONFIG="$(get_uci keep_config)"
+KEEP="$(get_uci keep_config)"
+[ -n "$REPO" ] || REPO="legon752/OpenWRT-CI"
+[ "$KEEP" = "0" ] || KEEP=1
 
-[ -z "$REPO" ] && REPO="gooyjq/ImmortalWrt-Builder"
-[ -z "$TAG" ] && TAG="Autobuild-x86-64"
-[ -z "$PROXY" ] && PROXY="https://ghfast.top/"
-[ -z "$FW_PATTERN" ] && FW_PATTERN="combined-efi.*\\.img\\.gz"
-
-API_URL="https://api.github.com/repos/${REPO}/releases/tags/${TAG}"
-TMP_JSON="/tmp/release.json"
-TMP_FIRMWARE="/tmp/firmware.img.gz"
-
-MODE="${1:-check}"
-
-echo "========================================"
-echo "  固件在线升级"
-echo "  仓库: ${REPO}  |  标签: ${TAG}"
-echo "========================================"
-
-# ===== 工具函数 =====
-utc_to_local() {
-    local utc_str="$1"
-    local clean=$(echo "$utc_str" | sed 's/T/ /' | sed 's/Z//')
-    local epoch=$(date -d "$clean" +%s 2>/dev/null)
-    [ -z "$epoch" ] || [ "$epoch" = "0" ] && { echo "$utc_str"; return; }
-    epoch=$((epoch + 8 * 3600))
-    date -d "@${epoch}" +"%Y-%m-%d %H:%M:%S" 2>/dev/null || echo "$utc_str"
+say() { echo "$*"; }
+die() {
+	say "ERROR: $*"
+	echo "failed:$*" > "$STATUS"
+	exit 1
 }
 
-# 提取当前固件版本号（数值比较用）
-get_current_version() {
-    local ver=$(grep "DISTRIB_REVISION" /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 | sed 's/r//')
-    [ -z "$ver" ] && ver="0"
-    echo "$ver"
+validate_settings() {
+	echo "$REPO" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
+		die "invalid repository name: $REPO"
+	[ -z "$TAG" ] || echo "$TAG" | grep -qE '^[A-Za-z0-9_.+-]+$' ||
+		die "invalid release tag: $TAG"
+	[ -z "$PROXY" ] || echo "$PROXY" | grep -qE '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9._~/-]*)$' ||
+		die "the download proxy must be an https:// URL ending with /"
 }
 
-# 提取固件版本号（从文件名提取，如 immortalwrt-25.12.0-x86-64-...）
-extract_fw_version() {
-    local filename="$1"
-    # 匹配如 25.12.0, 23.05.3 等版本号
-    local fwver=$(echo "$filename" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
-    echo "${fwver:-0}"
+# "jdcloud,re-cs-02" -> "jdcloud_re-cs-02", which is how the image files are named
+board_id() {
+	sed -n '1s/,/_/p' /tmp/sysinfo/board_name 2>/dev/null
 }
 
-# 版本号字符串转可比较数值（如 25.12.0 → 251200）
-ver_to_num() {
-    echo "$1" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}' 2>/dev/null || echo "0"
+firmware_pattern() {
+	if [ -n "$PATTERN" ]; then
+		echo "$PATTERN"
+		return
+	fi
+	local board
+	board="$(board_id)"
+	[ -n "$board" ] || die "cannot read /tmp/sysinfo/board_name"
+	board="$(echo "$board" | sed 's/[.[\*^$+?(){}|]/\\&/g')"
+	echo "-${board}-squashfs-sysupgrade-.*\\.(bin|itb|img)\$"
 }
 
-# 对比版本（当前 < 新 返回 0）
-is_newer_version() {
-    local cur_num=$(ver_to_num "$1")
-    local new_num=$(ver_to_num "$2")
-    [ "$cur_num" -lt "$new_num" ] 2>/dev/null && return 0 || return 1
+# Build date of the running firmware, e.g. 26.12.04-10.36.30
+current_build() {
+	local d
+	d="$(grep -oE "$DATE_RE" "$SYSTEM_JS" 2>/dev/null | head -n1)"
+	[ -n "$d" ] || d="$(uci -q get online-upgrade.settings.installed_build)"
+	echo "$d"
 }
 
-# ===== 后台升级模式 =====
-if [ "$MODE" = "background" ] || [ "$MODE" = "--background" ] || [ "$MODE" = "--bg" ]; then
-    setsid /bin/sh "$0" "upgrade" </dev/null >/tmp/online-upgrade.log 2>&1 &
-    exit 0
-fi
+api_get() {
+	local code
+	code="$(curl -sS -L --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 \
+		-H 'Accept: application/vnd.github+json' \
+		-H 'User-Agent: luci-app-online-upgrade' \
+		-o "$JSON" -w '%{http_code}' "$API$1")"
+	case "$code" in
+		200) return 0 ;;
+		403|429) die "GitHub API rate limit reached (60 requests per hour); try again later" ;;
+		404) die "not found on GitHub: $1" ;;
+		*) die "GitHub API request failed (HTTP ${code:-none})" ;;
+	esac
+}
 
-# ===== 重置 =====
-if [ "$MODE" = "reset" ] || [ "$MODE" = "--reset" ]; then
-    echo "更新记录已重置。"
-    exit 0
-fi
+# Sets REL_TAG, ASSET_NAME, ASSET_URL, ASSET_SIZE, ASSET_DIGEST
+find_firmware() {
+	local pat prefix i names match count
+	pat="$(firmware_pattern)"
+	REL_TAG=""
 
-# ===== 仅备份 =====
-if [ "$MODE" = "backup" ] || [ "$MODE" = "--backup" ]; then
-    TS=$(date +%Y%m%d-%H%M%S)
-    BAK="/tmp/pre-upgrade-backup-${TS}.tar.gz"
-    echo "正在创建配置备份..."
-    sysupgrade -b "$BAK"
-    if [ $? -eq 0 ] && [ -s "$BAK" ]; then
-        cp "$BAK" "/root/pre-upgrade-backup-${TS}.tar.gz"
-        echo "备份成功: /root/pre-upgrade-backup-${TS}.tar.gz ($(du -h "$BAK" | cut -f1))"
-        echo "备份中包含 $(tar tzf "$BAK" 2>/dev/null | wc -l) 个文件"
-        echo "提示：sysupgrade 会使用 -f 参数自动恢复此备份"
-    else
-        echo "错误：备份失败！"
-        exit 1
-    fi
-    exit 0
-fi
+	if [ -n "$TAG" ]; then
+		api_get "/repos/$REPO/releases/tags/$TAG"
+		set -- "@"
+	else
+		api_get "/repos/$REPO/releases?per_page=30"
+		set --
+		i=0
+		while [ "$i" -lt 30 ]; do
+			set -- "$@" "@[$i]"
+			i=$((i + 1))
+		done
+	fi
 
-# ===== 获取 Release 信息 =====
-echo ""
-echo "[1/2] 正在获取 Release 信息..."
-GITHUB_TOKEN="$(uci -q get online-upgrade.settings.github_token 2>/dev/null)"
-if [ -n "$GITHUB_TOKEN" ]; then
-    HTTP_CODE=$(curl -sL -H "Authorization: Bearer $GITHUB_TOKEN" -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$API_URL")
-else
-    HTTP_CODE=$(curl -sL -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$API_URL")
-fi
-if [ "$HTTP_CODE" = "000" ]; then
-    echo "警告：直连 GitHub API 失败，尝试通过代理..."
-    PROXY_API="${PROXY}${API_URL}"
-    if [ -n "$GITHUB_TOKEN" ]; then
-        HTTP_CODE=$(curl -sL -H "Authorization: Bearer $GITHUB_TOKEN" -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$PROXY_API")
-    else
-        HTTP_CODE=$(curl -sL -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$PROXY_API")
-    fi
-fi
-if [ "$HTTP_CODE" = "403" ]; then
-    echo "警告：GitHub API 限速，等待后重试..."
-    for r in 1 2 3; do
-        sleep $((r * 15))
-        echo "  第${r}次重试..."
-        if [ -n "$GITHUB_TOKEN" ]; then
-            HTTP_CODE=$(curl -sL -H "Authorization: Bearer $GITHUB_TOKEN" -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$API_URL")
-        else
-            HTTP_CODE=$(curl -sL -H "User-Agent: curl/online-upgrade" -o "$TMP_JSON" -w "%{http_code}" "$API_URL")
-        fi
-        [ "$HTTP_CODE" = "200" ] && break
-    done
-fi
-if [ "$HTTP_CODE" = "403" ]; then
-    echo "错误：GitHub API 访问超60次/小时受限（HTTP 403）"
-    echo "请等待1小时后重试，或配置 github_token 提高限制到 5000次/小时"
-    echo "      uci set online-upgrade.settings.github_token='你的token'"
-    echo "      uci commit online-upgrade"
-    rm -f "$TMP_JSON"
-    exit 1
-elif [ "$HTTP_CODE" != "200" ]; then
-    echo "错误：GitHub API 返回 HTTP $HTTP_CODE"
-    rm -f "$TMP_JSON"
-    exit 1
-fi
+	for prefix in "$@"; do
+		[ -n "$(jsonfilter -i "$JSON" -e "$prefix.tag_name" 2>/dev/null)" ] || break
+		[ "$(jsonfilter -i "$JSON" -e "$prefix.draft")" = "true" ] && continue
+		[ "$(jsonfilter -i "$JSON" -e "$prefix.prerelease")" = "true" ] && continue
 
-# ===== 查找固件 =====
-echo ""
-echo "[2/2] 正在查找最新固件..."
-FILE_NAMES=$(cat "$TMP_JSON" | jsonfilter -e "@.assets[*].name")
-FILE_NAME=$(echo "$FILE_NAMES" | grep -E "$FW_PATTERN" | head -1)
-if [ -z "$FILE_NAME" ]; then
-    FILE_NAME=$(echo "$FILE_NAMES" | grep -E "combined.*\.img\.gz$" | head -1)
-fi
-if [ -z "$FILE_NAME" ]; then
-    echo "错误：未找到匹配的固件文件"
-    rm -f "$TMP_JSON"
-    exit 1
-fi
+		names="$(jsonfilter -i "$JSON" -e "$prefix.assets[*].name" 2>/dev/null)"
+		match="$(echo "$names" | grep -E -e "$pat")"
+		[ -n "$match" ] || continue
 
-ASSET_UPDATED=$(cat "$TMP_JSON" | jsonfilter -e "@.assets[@.name=\"${FILE_NAME}\"].updated_at")
-ASSET_UPDATED_LOCAL=$(utc_to_local "$ASSET_UPDATED")
-ASSET_SIZE=$(cat "$TMP_JSON" | jsonfilter -e "@.assets[@.name=\"${FILE_NAME}\"].size")
-DOWNLOAD_URL=$(cat "$TMP_JSON" | jsonfilter -e "@.assets[@.name=\"${FILE_NAME}\"].browser_download_url")
+		count="$(echo "$match" | wc -l)"
+		[ "$count" -eq 1 ] || die "$count files match '$pat' in one release; set a stricter firmware pattern"
+		echo "$match" | grep -qE '^[A-Za-z0-9._+-]+$' || die "unexpected file name: $match"
 
-# 提取版本号（从固件文件名）
-FW_VERSION_RELEASE=$(extract_fw_version "$FILE_NAME")
-rm -f "$TMP_JSON"
+		REL_TAG="$(jsonfilter -i "$JSON" -e "$prefix.tag_name")"
+		ASSET_NAME="$match"
+		ASSET_URL="$(jsonfilter -i "$JSON" -e "$prefix.assets[@.name='$match'].browser_download_url")"
+		ASSET_SIZE="$(jsonfilter -i "$JSON" -e "$prefix.assets[@.name='$match'].size")"
+		ASSET_DIGEST="$(jsonfilter -i "$JSON" -e "$prefix.assets[@.name='$match'].digest")"
+		break
+	done
+	rm -f "$JSON"
 
-# ===== 获取当前固件版本 =====
-CURRENT_RELEASE=$(grep "DISTRIB_RELEASE" /etc/openwrt_release 2>/dev/null | cut -d"'" -f2)
-CURRENT_REVISION=$(grep "DISTRIB_REVISION" /etc/openwrt_release 2>/dev/null | cut -d"'" -f2 | sed "s/r//")
-CURRENT_ID=$(grep "DISTRIB_ID" /etc/openwrt_release 2>/dev/null | cut -d"'" -f2)
+	[ -n "$REL_TAG" ] || die "no firmware matching '$pat' was found in $REPO"
+	case "$ASSET_URL" in
+		"https://github.com/$REPO/releases/download/"*) ;;
+		*) die "unexpected download address: $ASSET_URL" ;;
+	esac
+	echo "$ASSET_SIZE" | grep -qE '^[0-9]+$' || die "GitHub did not report the file size"
+	case "$ASSET_DIGEST" in
+		sha256:*) ASSET_DIGEST="${ASSET_DIGEST#sha256:}" ;;
+		*) die "GitHub did not report a SHA-256 digest for $ASSET_NAME; refusing to continue" ;;
+	esac
+	echo "$ASSET_DIGEST" | grep -qE '^[0-9a-f]{64}$' || die "malformed SHA-256 digest"
+}
 
-# ===== 版本对比（基于版本号 + 时间戳）=====
-LAST_TS="$(uci -q get online-upgrade.settings.last_upgrade_ts 2>/dev/null)"
-LAST_VERSION="$(uci -q get online-upgrade.settings.last_upgrade_version 2>/dev/null)"
+# Prints "newer", "same", "older" or "unknown"
+compare_builds() {
+	local cur="$1" new="$2"
+	[ -n "$new" ] && [ -n "$cur" ] || { echo unknown; return; }
+	[ "$cur" = "$new" ] && { echo same; return; }
+	[ "$(printf '%s\n%s\n' "$cur" "$new" | sort | tail -n1)" = "$new" ] && echo newer || echo older
+}
 
-NEW_FIRMWARE=0
-UPDATE_REASON=""
+# Sets the ASSET_* variables plus CUR_BUILD, NEW_BUILD and RESULT.
+# Must run in the current shell (not in $(...)) so the variables survive.
+do_check() {
+	validate_settings
+	find_firmware
+	CUR_BUILD="$(current_build)"
+	NEW_BUILD="$(echo "$ASSET_NAME" | grep -oE "$DATE_RE" | head -n1)"
+	RESULT="$(compare_builds "$CUR_BUILD" "$NEW_BUILD")"
+}
 
-# 判断是否有新固件
-if [ -z "$LAST_TS" ] && [ -z "$LAST_VERSION" ]; then
-    NEW_FIRMWARE=1
-    UPDATE_REASON="首次检测"
-elif [ "$FW_VERSION_RELEASE" != "0" ] && [ "$CURRENT_RELEASE" != "$FW_VERSION_RELEASE" ]; then
-    # 基于版本号比较
-    if is_newer_version "$CURRENT_RELEASE" "$FW_VERSION_RELEASE"; then
-        NEW_FIRMWARE=1
-        UPDATE_REASON="新版固件 v${FW_VERSION_RELEASE}（当前 v${CURRENT_RELEASE}）"
-    elif [ -n "$LAST_VERSION" ] && [ "$LAST_VERSION" != "$FW_VERSION_RELEASE" ]; then
-        # 记录的版本号不同但当前已是此版本—可能是重新编译
-        NEW_FIRMWARE=1
-        UPDATE_REASON="固件重新编译（v${FW_VERSION_RELEASE}）"
-    else
-        UPDATE_REASON="已是最新（v${CURRENT_RELEASE}）"
-    fi
-elif [ "$ASSET_UPDATED" != "$LAST_TS" ] 2>/dev/null; then
-    # 版本号相同但时间戳不同—重新编译
-    NEW_FIRMWARE=1
-    UPDATE_REASON="固件重新编译（${ASSET_UPDATED_LOCAL}）"
-else
-    UPDATE_REASON="已是最新"
-fi
+print_check() {
+	echo "board=$(board_id)"
+	echo "repo=$REPO"
+	echo "release=$REL_TAG"
+	echo "file=$ASSET_NAME"
+	echo "size=$ASSET_SIZE"
+	echo "sha256=$ASSET_DIGEST"
+	echo "current=$CUR_BUILD"
+	echo "latest=$NEW_BUILD"
+	echo "result=$RESULT"
+}
 
-# ===== 显示信息 =====
-CURRENT_ID=$(grep "DISTRIB_ID" /etc/openwrt_release 2>/dev/null | cut -d"'" -f2)
-echo ""
-echo "============================================"
-echo "  固件状态"
-echo "============================================"
-echo "  当前固件: ${CURRENT_ID} ${CURRENT_RELEASE} (r${CURRENT_REVISION})"
-echo "  新固件版本: v${FW_VERSION_RELEASE:-N/A}"
-echo "  最新固件: ${FILE_NAME}"
-echo "  文件大小: $(printf "%.0f MB" $((${ASSET_SIZE:-0} / 1024 / 1024)) 2>/dev/null)"
-echo "  编译时间: ${ASSET_UPDATED_LOCAL}"
-echo "  检测依据: ${UPDATE_REASON}"
-echo "============================================"
-[ "$NEW_FIRMWARE" = "1" ] && echo "" && echo "  >>> 发现新固件！"
+lock() {
+	if ! mkdir "$LOCK" 2>/dev/null; then
+		local pid
+		pid="$(cat "$LOCK/pid" 2>/dev/null)"
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+			die "an upgrade is already running"
+		fi
+		rm -rf "$LOCK"
+		mkdir "$LOCK" || die "cannot create lock"
+	fi
+	echo $$ > "$LOCK/pid"
+}
 
-# ===== 非升级模式直接退出 =====
-if [ "$MODE" != "upgrade" ] && [ "$MODE" != "--upgrade" ]; then
-    echo ""
-    echo "  升级: online-upgrade.sh upgrade"
-    exit 0
-fi
+do_upgrade() {
+	local force="$1" avail need got url opts
 
-# ====================================================================
-#  升级执行
-# ====================================================================
-echo ""
-echo "============================================"
-echo "  [执行升级]"
-echo "============================================"
+	lock
+	trap 'rm -rf "$LOCK"' EXIT
+	echo "checking" > "$STATUS"
 
-# 初始化状态文件
-echo "backing_up" > /tmp/online-upgrade-status
+	do_check
+	print_check | sed 's/^/  /'
 
-# ---- Step 1: 下载固件 ----
-FULL_URL="${PROXY}${DOWNLOAD_URL}"
-echo ""
-echo "Step 1: 下载固件..."
-DOWNLOAD_SKIP=0
-if [ -f "$TMP_FIRMWARE" ] && [ -f "${TMP_FIRMWARE}.ts" ]; then
-    LOCAL_TS=$(cat "${TMP_FIRMWARE}.ts")
-    if [ "$LOCAL_TS" = "$ASSET_UPDATED" ]; then
-        echo "  固件已下载，跳过（${ASSET_UPDATED_LOCAL}）"
-        DOWNLOAD_SKIP=1
-    fi
-fi
-if [ "$DOWNLOAD_SKIP" = "0" ]; then
-    echo "downloading" > /tmp/online-upgrade-status
-    echo "  URL: $(echo "$FULL_URL" | head -c 80)..."
-    curl -sL -o "$TMP_FIRMWARE" "$FULL_URL" 2>&1
-    CURL_EXIT=$?
-    if [ "$CURL_EXIT" -ne 0 ] || [ ! -s "$TMP_FIRMWARE" ]; then
-        echo "failed:下载失败（curl exit: $CURL_EXIT）" > /tmp/online-upgrade-status
-        echo "错误：下载失败！（curl exit: $CURL_EXIT）"
-        rm -f "$TMP_FIRMWARE"
-        exit 1
-    fi
-    echo "$ASSET_UPDATED" > "${TMP_FIRMWARE}.ts"
-    echo "  下载成功 ($(du -h "$TMP_FIRMWARE" | cut -f1))"
-    echo "downloaded" > /tmp/online-upgrade-status
-fi
+	case "$RESULT" in
+		newer) ;;
+		*)
+			[ "$force" = "force" ] ||
+				die "the latest build is not newer than this one ($RESULT); use Force reinstall to flash it anyway"
+			say "Forced: flashing even though the build is $RESULT."
+			;;
+	esac
 
-# ---- Step 2: 记录版本信息到 UCI（备份前，确保备份含版本记录）----
-echo ""
-echo "Step 2: 记录固件版本..."
-echo "saving_ts" > /tmp/online-upgrade-status
-uci set online-upgrade.settings.last_upgrade_ts="$ASSET_UPDATED"
-uci set online-upgrade.settings.last_upgrade_version="${FW_VERSION_RELEASE:-0}"
-uci commit online-upgrade
-sync
-echo "  已记录版本: v${FW_VERSION_RELEASE:-N/A} (${ASSET_UPDATED_LOCAL})"
+	avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+	need=$((ASSET_SIZE / 1024 + 65536))
+	[ "${avail:-0}" -gt "$need" ] ||
+		die "not enough free memory: need $((need / 1024)) MB, have $((${avail:-0} / 1024)) MB"
 
-# ---- Step 3: 创建 sysupgrade 备份（传给 -f 参数）----
-TS=$(date +%Y%m%d-%H%M%S)
-BACKUP_TMP="/tmp/pre-upgrade-backup-${TS}.tar.gz"
-BACKUP_ROOT="/root/pre-upgrade-backup-${TS}.tar.gz"
-echo ""
-echo "Step 3: 创建 sysupgrade 配置备份..."
-sysupgrade -b "$BACKUP_TMP"
-if [ $? -ne 0 ] || [ ! -s "$BACKUP_TMP" ]; then
-    echo "错误：配置备份失败！"
-    exit 1
-fi
-# 同时保存到 /root/ 作为应急副本
-cp "$BACKUP_TMP" "$BACKUP_ROOT"
-echo "  备份成功: ${BACKUP_ROOT} ($(du -h "$BACKUP_TMP" | cut -f1))"
-echo "  备份中包含 $(tar tzf "$BACKUP_TMP" 2>/dev/null | wc -l) 个文件"
+	url="$ASSET_URL"
+	[ -z "$PROXY" ] || url="$PROXY$ASSET_URL"
 
-# ---- Step 4: 执行 sysupgrade（带 -f 参数自动恢复配置）----
-echo ""
-echo "Step 4: 执行 sysupgrade（自动恢复配置）..."
-echo "sysupgrade" > /tmp/online-upgrade-status
-sync
-sleep 1
+	echo "downloading" > "$STATUS"
+	say ""
+	say "Downloading $ASSET_NAME ($((ASSET_SIZE / 1048576)) MB)"
+	[ -z "$PROXY" ] || say "  via proxy $PROXY (the SHA-256 check still applies)"
+	rm -f "$FW"
+	curl -sS -L --fail --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 1800 \
+		-H 'User-Agent: luci-app-online-upgrade' -o "$FW" "$url" ||
+		{ rm -f "$FW"; die "download failed"; }
 
-# ---- 保存包列表（用于升级后自动重装）----
-echo "  正在保存已安装包列表..."
-apk info 2>/dev/null > /root/.pkg-list.txt
-sync
+	echo "verifying" > "$STATUS"
+	got="$(wc -c < "$FW" | tr -d ' ')"
+	[ "$got" = "$ASSET_SIZE" ] || { rm -f "$FW"; die "size mismatch: expected $ASSET_SIZE bytes, got $got"; }
 
-echo "  命令: sysupgrade -f ${BACKUP_TMP} ${TMP_FIRMWARE}"
-/sbin/sysupgrade -f "$BACKUP_TMP" "$TMP_FIRMWARE"
+	got="$(sha256sum "$FW" | cut -d' ' -f1)"
+	[ "$got" = "$ASSET_DIGEST" ] || { rm -f "$FW"; die "SHA-256 mismatch: the download is corrupted or was altered"; }
+	say "SHA-256 OK: $got"
 
-# 如果 sysupgrade 失败（返回了），清除记录避免误判
-echo "错误：sysupgrade 执行失败！" >> /tmp/online-upgrade.log
-uci -q delete online-upgrade.settings.last_upgrade_ts
-uci -q delete online-upgrade.settings.last_upgrade_version
-uci commit online-upgrade
-exit 1
+	sysupgrade -T "$FW" || { rm -f "$FW"; die "sysupgrade rejected the image for this router"; }
+	say "Image check OK"
+
+	uci set online-upgrade.settings.installed_build="$NEW_BUILD"
+	uci commit online-upgrade
+	sync
+
+	opts=""
+	[ "$KEEP" = "1" ] || opts="-n"
+
+	echo "flashing" > "$STATUS"
+	say ""
+	say "Flashing now. Do not power off the router; it will reboot by itself."
+	trap - EXIT
+	rm -rf "$LOCK"
+	# shellcheck disable=SC2086
+	sysupgrade $opts "$FW"
+
+	rm -f "$FW"
+	die "sysupgrade did not start"
+}
+
+case "$1" in
+	check)
+		echo "checking" > "$STATUS"
+		do_check
+		print_check
+		echo "idle" > "$STATUS"
+		;;
+	upgrade)
+		[ -z "$2" ] || [ "$2" = "force" ] || die "unknown option: $2"
+		do_upgrade "$2"
+		;;
+	start)
+		[ -z "$2" ] || [ "$2" = "force" ] || die "unknown option: $2"
+		echo "starting" > "$STATUS"
+		: > "$LOG"
+		chmod 600 "$LOG"
+		setsid /bin/sh "$0" upgrade $2 < /dev/null >> "$LOG" 2>&1 &
+		echo "started"
+		;;
+	status)
+		cat "$STATUS" 2>/dev/null || echo idle
+		;;
+	log)
+		cat "$LOG" 2>/dev/null
+		;;
+	*)
+		echo "usage: $0 check | start [force] | status | log | upgrade [force]" >&2
+		exit 2
+		;;
+esac

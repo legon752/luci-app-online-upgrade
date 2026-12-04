@@ -1,30 +1,18 @@
 {
 	"luci-app-online-upgrade": {
-		"description": "Grant access to LuCI app online-upgrade",
+		"description": "Grant access to firmware online upgrade",
 		"read": {
-			"cgi-io": [ "exec" ],
 			"file": {
-				"/tmp/online-upgrade-status": [ "read" ],
-				"/tmp/pre-upgrade-backup-*": [ "read" ],
-				"/root/pre-upgrade-backup-*": [ "read" ],
-				"/etc/openwrt_release": [ "read" ],
-				"/etc/config/online-upgrade": [ "read" ],
-				"/etc/config/sysupgrade.tgz": [ "read" ],
-				"/lib/upgrade/keep.d/online-upgrade": [ "read" ],
-				"/usr/bin/online-upgrade.sh": [ "exec" ],
-				"/bin/cat": [ "exec" ],
-				"/bin/sh": [ "exec" ],
-				"/bin/date": [ "exec" ],
-				"/bin/ls": [ "exec" ]
-			},
-			"ubus": {
-				"service": [ "list" ]
+				"/usr/bin/online-upgrade.sh check": [ "exec" ],
+				"/usr/bin/online-upgrade.sh status": [ "exec" ],
+				"/usr/bin/online-upgrade.sh log": [ "exec" ]
 			},
 			"uci": [ "online-upgrade" ]
 		},
 		"write": {
 			"file": {
-				"/etc/config/online-upgrade": [ "write" ]
+				"/usr/bin/online-upgrade.sh start": [ "exec" ],
+				"/usr/bin/online-upgrade.sh start force": [ "exec" ]
 			},
 			"uci": [ "online-upgrade" ]
 		}

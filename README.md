@@ -1,68 +1,47 @@
-# luci-app-online-upgrade
+# luci-app-online-upgrade (hardened)
 
-ImmortalWrt / OpenWrt LuCI 插件 - 从 GitHub Releases 在线升级固件。
+A LuCI app that upgrades an OpenWrt / ImmortalWrt router to the newest
+firmware published in a GitHub repository's Releases.
 
-![Screenshot](screenshot.png)
+This is a hardened rewrite of
+[gooyjq/luci-app-online-upgrade](https://github.com/gooyjq/luci-app-online-upgrade)
+for firmware built by [legon752/OpenWRT-CI](https://github.com/legon752/OpenWRT-CI).
 
-## 功能
+## How it works
 
-- 支持自定义 GitHub 仓库、Release 标签
-- 自动检测固件更新
-- 一键在线升级，保留系统配置
-- 支持 GitHub 下载加速代理
-- 升级前自动备份配置到 boot 分区
-- 强制更新：即使已是最新版本也可重新刷写
-- 自动检测路由器架构匹配固件文件
-- 同时编译 .ipk (opkg) 和 .apk (apk) 两种格式
+1. Reads the router's board name (for example `jdcloud,re-cs-02`) and looks
+   for that router's **sysupgrade** image (`-jdcloud_re-cs-02-squashfs-sysupgrade-…bin`)
+   in the newest releases. Exactly one file must match.
+2. Compares the build date in the file name with the running firmware's build date.
+3. On upgrade: downloads the image to RAM, checks the size and the **SHA-256
+   digest that GitHub publishes for the file**, runs `sysupgrade -T`, then flashes
+   with `sysupgrade` (settings kept unless "Keep settings" is off).
 
-## 使用方法
+Page: **System → Online Upgrade**. Command line: `online-upgrade.sh check | start [force] | status | log`.
 
-1. 安装后，在 LuCI 菜单 **系统 → 在线升级** 进入
-2. 粘贴 Release 地址自动解析，或手动配置仓库和标签
-3. 点击 **检查更新** 查看最新固件
-4. 点击 **立即升级** 或 **强制更新** 开始升级
-5. 路由器将自动备份配置 → 下载固件 → 刷写 → 重启
+## What changed from the original
 
-## 编译
+| Original | This version |
+| --- | --- |
+| `/www/cgi-bin/online-upgrade-restore` unpacked any uploaded archive over `/` as root, **without login** | Removed |
+| After every upgrade, downloaded and installed the author's latest package with `--allow-untrusted` | Removed |
+| No integrity check of the firmware; downloads went through a third-party mirror by default | SHA-256 from the GitHub API is required; no proxy by default, and the API is never proxied |
+| No image check before flashing | `sysupgrade -T` must pass |
+| Default source: the author's x86 firmware with a fixed tag | Your repo; picks this router's file automatically from the newest releases |
+| ACL let the page run `/bin/sh` with any command | The page can run only `online-upgrade.sh check/status/log/start` |
+| Two of three views were never installed; mixed Lua/JS code | One JS view, standard `luci.mk` package, zh_Hans translation |
+| Could flash an older or identical build | Refused unless "Force reinstall" is used |
 
-```bash
-# 将本插件放到 openwrt/package/luci-app-online-upgrade/
-cd openwrt
-make package/luci-app-online-upgrade/compile V=s
-```
+## Settings (`/etc/config/online-upgrade`)
 
-## 手动安装
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `repo` | `legon752/OpenWRT-CI` | GitHub `owner/name` |
+| `tag` | empty | Empty: newest release containing a file for this router |
+| `firmware_pattern` | empty | Empty: this router's sysupgrade image (extended regex) |
+| `proxy` | empty | Optional `https://…/` prefix for the firmware download only |
+| `keep_config` | `1` | `0` flashes with `sysupgrade -n` (reset to defaults) |
 
-**opkg (ImmortalWrt 23.05 及更早):**
-```bash
-opkg install luci-app-online-upgrade_1.0.0_all.ipk
-```
+## License
 
-**apk (ImmortalWrt 25.12+):**
-```bash
-apk add --allow-untrusted luci-app-online-upgrade-1.0.0-r1.apk
-```
-
-## 依赖
-
-- curl
-- jsonfilter
-- LuCI (luci-base)
-
-## 配置
-
-UCI 配置文件 `/etc/config/online-upgrade`：
-
-```bash
-config online-upgrade 'settings'
-    option enabled '1'
-    option repo 'gooyjq/ImmortalWrt-Builder'
-    option tag 'Autobuild-x86-64'
-    option proxy 'https://ghfast.top/'
-    option firmware_pattern 'combined-efi.*\\.img\\.gz'
-    option keep_config '1'
-```
-
-## 许可证
-
-GNU GENERAL PUBLIC LICENSE
+GPL-2.0-only, same as the original.

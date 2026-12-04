@@ -1,77 +1,135 @@
 msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8"
+
+msgid "A newer build is available."
 msgstr ""
-"Content-Type: text/plain; charset=UTF-8\n"
-"Project-Id-Version: luci-app-online-upgrade\n"
-"Language: en_US\n"
 
-msgid "固件在线升级"
-msgstr "Firmware Online Upgrade"
+msgid "You are running the latest build."
+msgstr ""
 
-msgid "从 GitHub Releases 自动检测并升级固件，保留配置。"
-msgstr "Automatically check and upgrade firmware from GitHub Releases."
+msgid "The release is older than the running build."
+msgstr ""
 
-msgid "仓库配置"
-msgstr "Repository"
+msgid "The running build date is unknown; compare the dates yourself."
+msgstr ""
 
-msgid "GitHub 仓库"
-msgstr "GitHub Repository"
+msgid "Router"
+msgstr ""
 
-msgid "Release 标签"
-msgstr "Release Tag"
+msgid "Running build"
+msgstr ""
 
-msgid "固件匹配模式"
-msgstr "Firmware Pattern"
+msgid "Latest build"
+msgstr ""
 
-msgid "用于匹配固件文件名的正则表达式，如 combined-efi.*\\.img\\.gz"
-msgstr "Regex to match firmware filename, e.g. combined-efi.*\\.img\\.gz"
+msgid "Release"
+msgstr ""
 
-msgid "下载代理"
-msgstr "Download Proxy"
+msgid "File"
+msgstr ""
 
-msgid "GitHub 下载加速代理，如 https://ghfast.top/ 或留空"
-msgstr "GitHub download proxy, e.g. https://ghfast.top/ or leave empty"
+msgid "Size"
+msgstr ""
 
-msgid "保留配置"
-msgstr "Keep Config"
+msgid "SHA-256"
+msgstr ""
 
-msgid "升级时保留系统配置（密码、网络、插件设置等）"
-msgstr "Preserve system configuration during upgrade"
+msgid "Checking GitHub…"
+msgstr ""
 
-msgid "操作"
-msgstr "Actions"
+msgid "Check failed: %s"
+msgstr ""
 
-msgid "检查更新"
-msgstr "Check Updates"
+msgid "Flash the latest build even though it is not newer? Settings are kept. Do not power off the router."
+msgstr ""
 
-msgid "执行升级"
-msgstr "Run Upgrade"
+msgid "Download, verify and flash the latest build now? Settings are kept. Do not power off the router."
+msgstr ""
 
-msgid "升级日志"
-msgstr "Upgrade Log"
+msgid "Could not start the upgrade: %s"
+msgstr ""
 
-msgid "暂无日志"
-msgstr "No log yet"
+msgid "Starting…"
+msgstr ""
 
-msgid "返回"
-msgstr "Back"
+msgid "Downloading firmware…"
+msgstr ""
 
-msgid "刷新"
-msgstr "Refresh"
+msgid "Verifying SHA-256 and image…"
+msgstr ""
 
-msgid "正在升级..."
-msgstr "Upgrading..."
+msgid "Flashing. The router will reboot."
+msgstr ""
 
-msgid "系统正在后台下载固件并自动刷写，请勿断电！"
-msgstr "Downloading firmware and flashing, DO NOT POWER OFF!"
+msgid "Upgrade failed: %s"
+msgstr ""
 
-msgid "升级完成后路由器将自动重启，页面会尝试重连。"
-msgstr "The router will reboot automatically."
+msgid "Online Upgrade"
+msgstr ""
 
-msgid "如果长时间无响应，请手动检查路由器状态。"
-msgstr "If no response, please check the router manually."
+msgid "Upgrades this router to the newest firmware from your GitHub releases. Every download is checked against the SHA-256 digest that GitHub publishes, and against sysupgrade, before anything is flashed."
+msgstr ""
 
-msgid "等待重连"
-msgstr "Reconnect"
+msgid "Firmware source"
+msgstr ""
 
-msgid "升级进度"
-msgstr "Upgrade Progress"
+msgid "GitHub repository"
+msgstr ""
+
+msgid "owner/name, for example legon752/OpenWRT-CI"
+msgstr ""
+
+msgid "Expecting owner/name"
+msgstr ""
+
+msgid "Release tag"
+msgstr ""
+
+msgid "Leave empty to use the newest release that contains a file for this router."
+msgstr ""
+
+msgid "Invalid tag"
+msgstr ""
+
+msgid "Firmware file pattern"
+msgstr ""
+
+msgid "Leave empty to pick this router's sysupgrade image automatically."
+msgstr ""
+
+msgid "automatic"
+msgstr ""
+
+msgid "Download proxy"
+msgstr ""
+
+msgid "Optional, e.g. https://example.com/. Only the firmware download goes through it, and the SHA-256 check still applies."
+msgstr ""
+
+msgid "Expecting an https:// URL ending with /"
+msgstr ""
+
+msgid "Keep settings"
+msgstr ""
+
+msgid "Unchecking this resets the router to defaults after flashing."
+msgstr ""
+
+msgid "Upgrade"
+msgstr ""
+
+msgid "Save your settings above before checking. For an extra safety copy, download a backup under System → Backup / Flash Firmware first."
+msgstr ""
+
+msgid "Press \"Check for updates\" to look for a newer build."
+msgstr ""
+
+msgid "Check for updates"
+msgstr ""
+
+msgid "Upgrade now"
+msgstr ""
+
+msgid "Force reinstall"
+msgstr ""
+

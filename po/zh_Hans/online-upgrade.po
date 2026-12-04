@@ -1,0 +1,137 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+
+msgid "A newer build is available."
+msgstr "有更新的固件可用。"
+
+msgid "You are running the latest build."
+msgstr "当前已是最新固件。"
+
+msgid "The release is older than the running build."
+msgstr "发布的固件比当前运行的固件更旧。"
+
+msgid "The running build date is unknown; compare the dates yourself."
+msgstr "无法得知当前固件的编译日期，请自行比较日期。"
+
+msgid "Router"
+msgstr "路由器"
+
+msgid "Running build"
+msgstr "当前固件"
+
+msgid "Latest build"
+msgstr "最新固件"
+
+msgid "Release"
+msgstr "发布版本"
+
+msgid "File"
+msgstr "文件"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "SHA-256"
+msgstr "SHA-256"
+
+msgid "Checking GitHub…"
+msgstr "正在检查 GitHub…"
+
+msgid "Check failed: %s"
+msgstr "检查失败：%s"
+
+msgid "Flash the latest build even though it is not newer? Settings are kept. Do not power off the router."
+msgstr "即使不是更新的版本，也要刷入最新固件吗？设置会被保留。请勿断电。"
+
+msgid "Download, verify and flash the latest build now? Settings are kept. Do not power off the router."
+msgstr "现在下载、校验并刷入最新固件吗？设置会被保留。请勿断电。"
+
+msgid "Could not start the upgrade: %s"
+msgstr "无法开始升级：%s"
+
+msgid "Starting…"
+msgstr "正在启动…"
+
+msgid "Downloading firmware…"
+msgstr "正在下载固件…"
+
+msgid "Verifying SHA-256 and image…"
+msgstr "正在校验 SHA-256 和固件镜像…"
+
+msgid "Flashing. The router will reboot."
+msgstr "正在刷写，路由器将自动重启。"
+
+msgid "Upgrade failed: %s"
+msgstr "升级失败：%s"
+
+msgid "Online Upgrade"
+msgstr "在线升级"
+
+msgid "Upgrades this router to the newest firmware from your GitHub releases. Every download is checked against the SHA-256 digest that GitHub publishes, and against sysupgrade, before anything is flashed."
+msgstr "从你的 GitHub Releases 将路由器升级到最新固件。每次下载都会先用 GitHub 公布的 SHA-256 校验，并通过 sysupgrade 检查后才会刷写。"
+
+msgid "Firmware source"
+msgstr "固件来源"
+
+msgid "GitHub repository"
+msgstr "GitHub 仓库"
+
+msgid "owner/name, for example legon752/OpenWRT-CI"
+msgstr "所有者/仓库名，例如 legon752/OpenWRT-CI"
+
+msgid "Expecting owner/name"
+msgstr "格式应为 所有者/仓库名"
+
+msgid "Release tag"
+msgstr "Release 标签"
+
+msgid "Leave empty to use the newest release that contains a file for this router."
+msgstr "留空则使用包含本路由器固件的最新发布。"
+
+msgid "Invalid tag"
+msgstr "标签无效"
+
+msgid "Firmware file pattern"
+msgstr "固件文件匹配"
+
+msgid "Leave empty to pick this router's sysupgrade image automatically."
+msgstr "留空则自动选择本路由器的 sysupgrade 固件。"
+
+msgid "automatic"
+msgstr "自动"
+
+msgid "Download proxy"
+msgstr "下载代理"
+
+msgid "Optional, e.g. https://example.com/. Only the firmware download goes through it, and the SHA-256 check still applies."
+msgstr "可选，例如 https://example.com/。只有固件下载会经过代理，SHA-256 校验依然有效。"
+
+msgid "Expecting an https:// URL ending with /"
+msgstr "应为以 / 结尾的 https:// 地址"
+
+msgid "Keep settings"
+msgstr "保留设置"
+
+msgid "Unchecking this resets the router to defaults after flashing."
+msgstr "取消勾选后，刷写完成时路由器将恢复默认设置。"
+
+msgid "Upgrade"
+msgstr "升级"
+
+msgid "Save your settings above before checking. For an extra safety copy, download a backup under System → Backup / Flash Firmware first."
+msgstr "检查前请先保存上方设置。如需额外保险，请先在 系统 → 备份/升级 中下载一份备份。"
+
+msgid "Press \"Check for updates\" to look for a newer build."
+msgstr "点击“检查更新”查找新固件。"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Upgrade now"
+msgstr "立即升级"
+
+msgid "Force reinstall"
+msgstr "强制重刷"
+
