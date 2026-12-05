@@ -251,11 +251,16 @@ do_upgrade() {
 	say "Flashing now. Do not power off the router; it will reboot by itself."
 	trap - EXIT
 	rm -rf "$LOCK"
+	# procd hands over to the upgrade process by exec'ing it, so the ubus call
+	# inside sysupgrade returns at once, long before stage 2 reads the image.
+	# The image must therefore stay in place: never delete it here. Stage 2
+	# kills this script when it starts; if we are still alive after a few
+	# minutes, the upgrade really did not start.
 	# shellcheck disable=SC2086
-	sysupgrade $opts "$FW"
-
-	rm -f "$FW"
-	die "sysupgrade did not start"
+	sysupgrade $opts "$FW" < /dev/null
+	say "sysupgrade handed over (exit code $?); waiting for the reboot…"
+	sleep 300
+	die "the router did not reboot; the image is still at $FW (try System → Backup / Flash Firmware)"
 }
 
 case "$1" in

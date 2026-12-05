@@ -8,7 +8,7 @@ LUCI_TITLE:=Firmware online upgrade from GitHub Releases (verified)
 LUCI_DEPENDS:=+luci-base +curl +jsonfilter +ca-bundle
 LUCI_PKGARCH:=all
 
-PKG_VERSION:=2.0.0
+PKG_VERSION:=2.0.1
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
